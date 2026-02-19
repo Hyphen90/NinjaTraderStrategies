@@ -838,6 +838,20 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 		private void InvalidateZones()
 		{
+			if (EntryModeSelected == EntryMode.BarReversal)
+			{
+				// BarReversal mode: Use zone-based invalidation
+				InvalidateZonesBarReversal();
+			}
+			else // LimitEntry mode
+			{
+				// LimitEntry mode: Use limit price-based invalidation
+				InvalidateZonesLimitEntry();
+			}
+		}
+
+		private void InvalidateZonesBarReversal()
+		{
 			// Process ZigZag highs
 			foreach (ZigZagLevel high in zigZagHighs.ToList())
 			{
@@ -853,7 +867,6 @@ namespace NinjaTrader.NinjaScript.Strategies
 				double zoneBottom = high.Price - ZoneBelowPoints;
 
 				// Set HasLeftZone flag if price has moved DOWN from the zone (Low < zoneBottom)
-				// This means price has left the zone in the direction that would allow a return
 				if (Low[0] < zoneBottom && !high.HasLeftZone)
 				{
 					high.HasLeftZone = true;
@@ -862,18 +875,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 				}
 
 				// Invalidate if price has moved above the zone (passed through without reversal)
-				// But NOT in the same bar where HasLeftZone was set
 				if (High[0] > zoneTop && high.LeftZoneBar != CurrentBar)
 				{
-					// Cancel pending limit order for this zone (LimitEntry mode)
-					if (EntryModeSelected == EntryMode.LimitEntry && pendingLimitOrderShort != null && pendingLimitPriceShort == high.Price)
-					{
-						CancelOrder(pendingLimitOrderShort);
-						MyPrint($"[LIMIT SHORT CANCELLED - ZONE INVALIDATED] ZigZag:{pendingLimitPriceShort:F2}");
-						pendingLimitOrderShort = null;
-						pendingLimitPriceShort = 0;
-					}
-					
 					zigZagHighs.Remove(high);
 					MyPrint($"[HIGH ZONE INVALIDATED B{CurrentBar} P{high.Price:F2} High{High[0]:F2}]");
 				}
@@ -894,7 +897,6 @@ namespace NinjaTrader.NinjaScript.Strategies
 				double zoneBottom = low.Price - ZoneAbovePoints;
 
 				// Set HasLeftZone flag if price has moved UP from the zone (High > zoneTop)
-				// This means price has left the zone in the direction that would allow a return
 				if (High[0] > zoneTop && !low.HasLeftZone)
 				{
 					low.HasLeftZone = true;
@@ -903,20 +905,67 @@ namespace NinjaTrader.NinjaScript.Strategies
 				}
 
 				// Invalidate if price has moved below the zone (passed through without reversal)
-				// But NOT in the same bar where HasLeftZone was set
 				if (Low[0] < zoneBottom && low.LeftZoneBar != CurrentBar)
 				{
-					// Cancel pending limit order for this zone (LimitEntry mode)
-					if (EntryModeSelected == EntryMode.LimitEntry && pendingLimitOrderLong != null && pendingLimitPriceLong == low.Price)
+					zigZagLows.Remove(low);
+					MyPrint($"[LOW ZONE INVALIDATED B{CurrentBar} P{low.Price:F2} Low{Low[0]:F2}]");
+				}
+			}
+		}
+
+		private void InvalidateZonesLimitEntry()
+		{
+			// Process ZigZag highs - invalidate based on LIMIT PRICE, not zone
+			foreach (ZigZagLevel high in zigZagHighs.ToList())
+			{
+				if (tradedHighs.Contains(high.Price))
+					continue; // Already traded, skip
+
+				// Calculate limit price (where the order would be placed)
+				double limitPrice = high.Price - ZoneBelowPoints;
+
+				// Invalidate if price has moved ABOVE the limit price (passed through)
+				// This means the limit order would have been filled or price is beyond it
+				if (High[0] > limitPrice)
+				{
+					// Cancel pending limit order for this ZigZag if it exists
+					if (pendingLimitOrderShort != null && IsSamePrice(pendingLimitPriceShort, high.Price))
+					{
+						CancelOrder(pendingLimitOrderShort);
+						MyPrint($"[LIMIT SHORT CANCELLED - PRICE PASSED] ZigZag:{high.Price:F2} LimitPrice:{limitPrice:F2}");
+						pendingLimitOrderShort = null;
+						pendingLimitPriceShort = 0;
+					}
+					
+					zigZagHighs.Remove(high);
+					MyPrint($"[HIGH INVALIDATED (LIMIT) B{CurrentBar} ZigZag:{high.Price:F2} LimitPrice:{limitPrice:F2} High:{High[0]:F2}]");
+				}
+			}
+
+			// Process ZigZag lows - invalidate based on LIMIT PRICE, not zone
+			foreach (ZigZagLevel low in zigZagLows.ToList())
+			{
+				if (tradedLows.Contains(low.Price))
+					continue; // Already traded, skip
+
+				// Calculate limit price (where the order would be placed)
+				double limitPrice = low.Price + ZoneBelowPoints;
+
+				// Invalidate if price has moved BELOW the limit price (passed through)
+				// This means the limit order would have been filled or price is beyond it
+				if (Low[0] < limitPrice)
+				{
+					// Cancel pending limit order for this ZigZag if it exists
+					if (pendingLimitOrderLong != null && IsSamePrice(pendingLimitPriceLong, low.Price))
 					{
 						CancelOrder(pendingLimitOrderLong);
-						MyPrint($"[LIMIT LONG CANCELLED - ZONE INVALIDATED] ZigZag:{pendingLimitPriceLong:F2}");
+						MyPrint($"[LIMIT LONG CANCELLED - PRICE PASSED] ZigZag:{low.Price:F2} LimitPrice:{limitPrice:F2}");
 						pendingLimitOrderLong = null;
 						pendingLimitPriceLong = 0;
 					}
 					
 					zigZagLows.Remove(low);
-					MyPrint($"[LOW ZONE INVALIDATED B{CurrentBar} P{low.Price:F2} Low{Low[0]:F2}]");
+					MyPrint($"[LOW INVALIDATED (LIMIT) B{CurrentBar} ZigZag:{low.Price:F2} LimitPrice:{limitPrice:F2} Low:{Low[0]:F2}]");
 				}
 			}
 		}
